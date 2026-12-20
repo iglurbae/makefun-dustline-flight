@@ -1,4 +1,4 @@
-// flight.test.mjs — Node tests for DUSTLINE's pure logic: world shape,
+// flight.test.mjs — Node tests for Lagoon Bomber's pure logic: world shape,
 // flight model, sortie state machine, scoring and the daily route.
 // Run: node --test tests/
 
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import { mulberry32, hashString, dailySeed, headingDegrees, compassPoint } from '../game/src/rng.js';
 import {
-  terrainHeight, riverCenterX, distanceToRiver, thermalLiftAt, dailyWeather, PLACES, WATER_LEVEL,
+  terrainHeight, overWater, thermalLiftAt, dailyWeather, PLACES, ISLANDS, WATER_LEVEL,
 } from '../game/src/world.js';
 import {
   createFlightState, stepFlight, isParkedAtStrip, createScoreCard, awardHit,
@@ -25,7 +25,7 @@ test('seeded rng is deterministic and in range', () => {
     assert.equal(v, b());
     assert.ok(v >= 0 && v < 1);
   }
-  assert.equal(hashString('dustline'), hashString('dustline'));
+  assert.equal(hashString('lagoon-bomber'), hashString('lagoon-bomber'));
   assert.equal(dailySeed(new Date(2026, 11, 20)), dailySeed(new Date(2026, 11, 20)));
   assert.notEqual(dailySeed(new Date(2026, 11, 20)), dailySeed(new Date(2026, 11, 21)));
 });
@@ -37,16 +37,19 @@ test('heading and compass agree with yaw', () => {
   assert.equal(compassPoint(180), 'S');
 });
 
-test('canyon is carved to the river and mesas stand tall', () => {
-  const riverbed = terrainHeight(riverCenterX(0), 0);
-  assert.ok(riverbed < WATER_LEVEL, `riverbed ${riverbed} below water`);
-  assert.equal(distanceToRiver(riverCenterX(300), 300), 0);
-  const mesaTop = terrainHeight(-520, -430);
-  assert.ok(mesaTop > 100, `Postmark Mesa top ${mesaTop}`);
+test('seven islands stand in a turquoise sea', () => {
+  assert.equal(ISLANDS.length, 7);
+  assert.ok(overWater(-40, 40), 'lagoon scoop channel is open water');
+  assert.ok(terrainHeight(-40, 40) < WATER_LEVEL);
+  const volcanoTop = terrainHeight(PLACES.volcano.x, PLACES.volcano.z);
+  assert.ok(volcanoTop > 150, `Ember Peak top ${volcanoTop}`);
+  for (const isl of ISLANDS) {
+    assert.ok(terrainHeight(isl.x, isl.z) > 20, `${isl.name} rises above the sea`);
+  }
   const strip = terrainHeight(PLACES.runway.x, PLACES.runway.z);
-  assert.ok(Math.abs(strip - 30) < 3, `graded strip at ${strip}`);
-  assert.ok(thermalLiftAt(-520, 150, -430) > 2, 'thermal lifts over the mesa');
-  assert.equal(thermalLiftAt(0, 400, 0), 0);
+  assert.ok(Math.abs(strip - 22) < 3, `graded strip at ${strip}`);
+  assert.ok(thermalLiftAt(-560, 160, -460) > 2, 'thermal lifts over Palm Isle');
+  assert.equal(thermalLiftAt(0, 420, 0), 0);
 });
 
 test('daily weather is deterministic', () => {
@@ -150,12 +153,14 @@ test('every sortie builds a full chain ending in landing', () => {
     // Same seed, same route; different seed, jittered route.
     assert.deepEqual(buildSortie(def.id, 12345).objectives, sortie.objectives);
   }
-  const kinds = buildSortie('canyon-post', 1).objectives.map((o) => o.kind);
+  const kinds = buildSortie('reef-fireline', 1).objectives.map((o) => o.kind);
   assert.deepEqual(kinds, ['ring', 'drop', 'photo', 'ring', 'ring', 'ring', 'land']);
+  const chain = buildSortie('scoop-drop', 1).objectives.map((o) => o.kind);
+  assert.deepEqual(chain, ['ring', 'scoop', 'drop', 'scoop', 'drop', 'ring', 'land']);
 });
 
 test('ring, photo, scoop and drop objectives complete in order', () => {
-  const sortie = buildSortie('canyon-post', 777);
+  const sortie = buildSortie('reef-fireline', 777);
   const s = createFlightState();
   const ring = currentObjective(sortie);
   Object.assign(s, { x: ring.x, y: ring.y, z: ring.z, speed: 45, airborne: true });
@@ -163,7 +168,7 @@ test('ring, photo, scoop and drop objectives complete in order', () => {
   assert.ok(ringResult.quality > 0.9);
   assert.equal(currentObjective(sortie).kind, 'drop');
 
-  // Drop from directly above the ranch at low speed: near-bullseye.
+  // Drop from directly above the fire slope at low speed: near-bullseye.
   const drop = currentObjective(sortie);
   Object.assign(s, { x: drop.x, y: terrainHeight(drop.x, drop.z) + 46, z: drop.z + 26, speed: 24, yaw: 0 });
   const dropResult = checkObjective(sortie, s, 1 / 60, { dropPressed: true });
@@ -178,8 +183,8 @@ test('ring, photo, scoop and drop objectives complete in order', () => {
   assert.ok(photoResult, 'photo completed after hold');
 });
 
-test('river run refuses an empty-tank drop, scoop refills', () => {
-  const sortie = buildSortie('river-run', 31);
+test('scoop chain refuses an empty-tank drop, scoop refills', () => {
+  const sortie = buildSortie('scoop-drop', 31);
   const s = createFlightState();
   // Skip the checkpoint ring.
   const ring = currentObjective(sortie);
@@ -187,15 +192,27 @@ test('river run refuses an empty-tank drop, scoop refills', () => {
   checkObjective(sortie, s, 1 / 60);
   assert.equal(currentObjective(sortie).kind, 'scoop');
   assert.equal(sortie.tankFull, false);
-  // Skim the river low.
+  // Skim the lagoon low inside the buoy channel.
   const scoop = currentObjective(sortie);
-  Object.assign(s, { x: riverCenterX(scoop.z), y: 15, z: scoop.z, speed: 40, airborne: true });
+  Object.assign(s, { x: scoop.x, y: 15, z: scoop.z, speed: 40, airborne: true });
   const scoopResult = checkObjective(sortie, s, 1 / 60);
   assert.ok(scoopResult && sortie.tankFull, 'tank filled on the scoop run');
-  // Drop on the ranch fire.
+  // Drop on the village fire.
   const drop = currentObjective(sortie);
   Object.assign(s, { x: drop.x, y: terrainHeight(drop.x, drop.z) + 50, z: drop.z + 30, speed: 26, yaw: 0 });
   const dropResult = checkObjective(sortie, s, 1 / 60, { dropPressed: true });
   assert.ok(dropResult.quality > 0.3);
   assert.equal(sortie.tankFull, false, 'tank emptied by the drop');
+});
+
+test('touching the sea ditches the bomber', () => {
+  const s = createFlightState();
+  Object.assign(s, { x: -40, y: 6, z: 40, speed: 40, throttle: 0.6, pitch: -0.3, airborne: true });
+  let ditched = false;
+  for (let i = 0; i < 240 && !s.crashed; i++) {
+    const events = stepFlight(s, { ...noInput, pitchInput: -1 }, calm, 1 / 60, i / 60);
+    if (events.includes('ditched')) ditched = true;
+  }
+  assert.ok(ditched, 'ditched event fired');
+  assert.equal(s.damage, 100);
 });

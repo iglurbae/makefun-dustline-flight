@@ -1,4 +1,4 @@
-// audio.js — procedural WebAudio for DUSTLINE: a puttering radial engine
+// audio.js — procedural WebAudio for Lagoon Bomber: a puttering radial engine
 // (two detuned saws through a lowpass), slipstream wind (filtered noise),
 // and bright chimes for rings, drops and medals. Everything is synthesised;
 // the context only starts after the player's first interaction.

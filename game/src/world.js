@@ -1,51 +1,44 @@
-// world.js — the Dustline canyon: a deterministic heightfield with flat-top
-// mesas, a carved river canyon, the post town of Solace Flats with its runway,
-// and the named places every sortie route is built from. Pure data and maths:
-// no DOM, no WebGL, so tests can fly over it in Node.
+// world.js — the Lagoon Bomber archipelago: seven procedural tropical
+// islands in a turquoise sea, the harbour town of Coral Bay with its strip,
+// a smoking volcano, and the named places every sortie route is built from.
+// Pure data and maths: no DOM, no WebGL, so tests can fly over it in Node.
 //
 // Coordinates: metres, x east, z south, y up. Yaw 0 faces -Z (north).
 
 import { mulberry32, clamp, smoothstep, lerp } from './rng.js';
 
 export const WORLD_SIZE = 2600; // playable square, centred on origin
-export const WATER_LEVEL = 3; // river surface height in the canyon floor
+export const WATER_LEVEL = 0; // sea surface
 
-/** The river centreline: a lazy S-curve running north–south through the map. */
-export function riverCenterX(z) {
-  return 210 * Math.sin(z / 340) + 70 * Math.sin(z / 131 + 1.7);
-}
-export function distanceToRiver(x, z) {
-  return Math.abs(x - riverCenterX(z));
-}
-
-// Flat-top mesas: centre, radius, plateau height. Their sun-baked tops hold
-// the midday thermals and the survey targets.
-export const MESAS = [
-  { name: 'Postmark Mesa', x: -520, z: -430, r: 300, h: 118 },
-  { name: 'Stampede Mesa', x: 560, z: -560, r: 340, h: 132 },
-  { name: 'Dead Letter Mesa', x: -640, z: 380, r: 360, h: 104 },
-  { name: 'Two-Cent Mesa', x: 620, z: 470, r: 320, h: 96 },
-  { name: 'Far Ridge', x: -60, z: -980, r: 460, h: 150 },
+// Seven islands: centre, radius, peak height. Ember Peak is the volcano
+// whose slopes keep catching fire; the rest hold the town, the village,
+// the lookout and the survey targets.
+export const ISLANDS = [
+  { name: 'Coral Bay Isle', x: 430, z: 260, r: 480, h: 48 },
+  { name: 'Palm Isle', x: -560, z: -460, r: 400, h: 105 },
+  { name: 'Ember Peak', x: 580, z: -580, r: 440, h: 175, volcano: true },
+  { name: 'Turtle Isle', x: -680, z: 400, r: 430, h: 82 },
+  { name: 'Frigate Cay', x: 900, z: -60, r: 300, h: 58 },
+  { name: 'Gull Rock', x: -80, z: -920, r: 360, h: 92 },
+  { name: 'Sandbar Isle', x: -180, z: 840, r: 340, h: 38 },
 ];
 
-// Named places the routes reference. The runway lies east of the river on a
-// graded flat; the town hugs its west side.
+// Named places the routes reference. The runway lies on Coral Bay Isle on a
+// graded flat; the town hugs its west side, the pier reaches into the lagoon.
 export const PLACES = {
-  runway: { name: 'Solace Flats strip', x: 430, z: 240, heading: 0, length: 340, width: 26 },
-  town: { name: 'Solace Flats', x: 330, z: 150 },
-  depot: { name: 'Mail depot', x: 392, z: 96 },
-  bridge: { name: 'Copper Bridge', z: -120 },
-  falls: { name: 'Turquoise Falls', z: 640 },
-  mine: { name: 'Copper mine', x: -470, z: -330 },
-  ranch: { name: 'Ranch B', x: -430, z: 520 },
-  lookout: { name: 'Fire lookout', x: 560, z: -560 },
+  runway: { name: 'Coral Bay strip', x: 430, z: 240, heading: 0, length: 340, width: 26 },
+  town: { name: 'Coral Bay', x: 330, z: 150 },
+  depot: { name: 'Lagoon depot', x: 392, z: 96 },
+  lighthouse: { name: 'Gull Rock light', x: -80, z: -920 },
+  volcano: { name: 'Ember Peak', x: 580, z: -580 },
+  village: { name: 'Turtle village', x: -620, z: 470 },
+  lookout: { name: 'Palm Isle lookout', x: -560, z: -460 },
+  reef: { name: 'the coral reef', x: -40, z: 40 },
 };
-PLACES.bridge.x = riverCenterX(PLACES.bridge.z);
-PLACES.falls.x = riverCenterX(PLACES.falls.z);
 
-/** Thermals: rising columns over the mesa tops, strongest at midday. */
-export const THERMALS = MESAS.slice(0, 4).map((m) => ({
-  x: m.x, z: m.z, radius: m.r * 0.55, top: m.h + 190, strength: 7.5,
+/** Thermals: rising columns over the sun-baked island peaks at midday. */
+export const THERMALS = ISLANDS.slice(1, 5).map((m) => ({
+  x: m.x, z: m.z, radius: m.r * 0.5, top: m.h + 210, strength: 7.5,
 }));
 export function thermalLiftAt(x, y, z) {
   let lift = 0;
@@ -58,55 +51,58 @@ export function thermalLiftAt(x, y, z) {
   return lift;
 }
 
-function duneNoise(x, z) {
+function swellNoise(x, z) {
   return (
-    7 * Math.sin(x / 173 + 2.1) * Math.cos(z / 149 - 0.6) +
-    4 * Math.sin(x / 61 - z / 83) +
-    2 * Math.cos((x + z) / 37)
+    5 * Math.sin(x / 173 + 2.1) * Math.cos(z / 149 - 0.6) +
+    3 * Math.sin(x / 61 - z / 83) +
+    1.5 * Math.cos((x + z) / 37)
   );
 }
 
 /**
- * Terrain height at (x, z). Desert floor ~26 m, mesas rise to ~150 m, and the
- * river canyon is carved down to the water. The strip and town sit on a
- * graded flat so landings are fair.
+ * Terrain height at (x, z). Sea floor ~-16 m, islands rise to 175 m at the
+ * volcano, and the strip/town sit on a graded flat so landings are fair.
+ * Negative means open water: the scoop runs skim it, ditching ends a sortie.
  */
 export function terrainHeight(x, z) {
-  let h = 26 + duneNoise(x, z);
-  for (const m of MESAS) {
-    const d = Math.hypot(x - m.x, z - m.z);
-    h = Math.max(h, lerp(20, m.h, smoothstep(m.r, m.r * 0.74, d)));
+  let h = -16 + swellNoise(x, z) * 0.4;
+  for (const isl of ISLANDS) {
+    const d = Math.hypot(x - isl.x, z - isl.z);
+    const cone = lerp(-14, isl.h, smoothstep(isl.r, isl.r * 0.22, d));
+    h = Math.max(h, cone + (cone > 2 ? swellNoise(x, z) * 0.55 : 0));
   }
-  // Carve the canyon: steep stratified walls down to a narrow floor.
-  const rd = distanceToRiver(x, z);
-  const canyon = smoothstep(190, 46, rd);
-  h = lerp(h, WATER_LEVEL - 2.5, canyon * canyon);
-  // Graded flat for Solace Flats + strip.
+  // Graded flat for Coral Bay + strip.
   const flat = smoothstep(330, 190, Math.hypot(x - 400, z - 210));
-  h = lerp(h, 30, flat);
-  // Ranch B clearing on the west bank.
-  const ranch = smoothstep(150, 80, Math.hypot(x - PLACES.ranch.x, z - PLACES.ranch.z));
-  h = lerp(h, 34, ranch * 0.9);
+  h = lerp(h, 22, flat);
+  // Turtle village clearing on its shore.
+  const village = smoothstep(175, 105, Math.hypot(x - PLACES.village.x, z - PLACES.village.z));
+  h = lerp(h, 28, village * 0.72);
   return h;
 }
 
-/** Surface colour by height, slope and strata band — the canyon's paint. */
+/** True over open sea or lagoon shallows — where the scoop can fill. */
+export function overWater(x, z) {
+  return terrainHeight(x, z) < WATER_LEVEL - 1;
+}
+
+/** Surface colour by height and slope — the archipelago's paint. */
 export function terrainColor(x, z, h, slope) {
-  const strata = Math.sin(h / 7.5) * 0.5 + 0.5; // sedimentary bands
   let r, g, b;
-  if (h < WATER_LEVEL + 3) { r = 0.76; g = 0.62; b = 0.38; } // wet sand bank
-  else if (slope > 0.55) { // cliff face: red-orange strata
-    r = lerp(0.62, 0.85, strata); g = lerp(0.26, 0.42, strata); b = lerp(0.16, 0.22, strata);
-  } else if (h > 92) { // mesa top: pale caprock with scrub tint
-    r = lerp(0.82, 0.7, strata); g = lerp(0.55, 0.5, strata); b = lerp(0.34, 0.3, strata);
-  } else { // desert floor: warm sand
-    r = 0.88; g = 0.66; b = 0.42;
-  }
+  const dVolc = Math.hypot(x - PLACES.volcano.x, z - PLACES.volcano.z);
+  if (h < WATER_LEVEL - 7) { r = 0.1; g = 0.45; b = 0.55; } // deep lagoon floor
+  else if (h < WATER_LEVEL + 1.5) { r = 0.45; g = 0.85; b = 0.8; } // pale reef shallows
+  else if (h < 7) { r = 0.96; g = 0.87; b = 0.62; } // white-sand beach
+  else if (dVolc < 300 && h > 105) { // ash cone, ember tint near the crater
+    const ember = smoothstep(150, 40, dVolc);
+    r = lerp(0.42, 0.85, ember); g = lerp(0.36, 0.4, ember); b = lerp(0.34, 0.22, ember);
+  } else if (slope > 0.98) { r = 0.55; g = 0.52; b = 0.46; } // bare rock
+  else if (h > 62) { r = 0.16; g = 0.5; b = 0.26; } // jungle highland
+  else { r = 0.28; g = 0.72; b = 0.32; } // bright island grass
   const jitter = 0.96 + 0.07 * Math.sin(x * 12.9898 + z * 78.233);
   return [clamp(r * jitter, 0, 1), clamp(g * jitter, 0, 1), clamp(b * jitter, 0, 1)];
 }
 
-/** Daily weather: crosswind direction/strength and thermal bonus. */
+/** Daily weather: sea-breeze direction/strength and gust phase. */
 export function dailyWeather(seed) {
   const rand = mulberry32(seed ^ 0x9e3779b9);
   return {

@@ -1,4 +1,4 @@
-// physics.js — the mail plane's flight model and scoring rules, as pure
+// physics.js — the water bomber's flight model and scoring rules, as pure
 // functions over a plain state object. Arcade-honest: throttle drives speed,
 // pitch trades speed for height, banking turns, slow flight stalls, thermals
 // lift, crosswind drifts, hard arrivals bend the airframe. Node tests fly
@@ -93,6 +93,16 @@ export function stepFlight(state, controls, weather, dt, timeSeconds) {
   state.verticalSpeed = dt > 0 ? (state.y - prevY) / dt : 0;
   state.groundSpeed = Math.hypot(fwd.x, fwd.z) * state.speed;
 
+  // Ditching: touching the sea ends the sortie (scoop runs skim above 2 m).
+  if (state.airborne && state.y <= 1 && terrainHeight(state.x, state.z) < -2) {
+    state.y = 1;
+    state.damage = 100;
+    state.crashed = true;
+    state.airborne = false;
+    events.push('ditched');
+    return events;
+  }
+
   // Ground contact: liftoff, touchdown quality, or a bent airframe.
   const newGroundY = terrainHeight(state.x, state.z) + PLANE.gearHeight;
   if (state.y <= newGroundY) {
@@ -121,7 +131,7 @@ export function stepFlight(state, controls, weather, dt, timeSeconds) {
     state.airborne = true;
     state.landed = false;
   }
-  // Keep the mail run inside the canyon country.
+  // Keep the sortie inside the archipelago.
   state.x = clamp(state.x, -1250, 1250);
   state.z = clamp(state.z, -1250, 1250);
   state.y = Math.min(state.y, 460);
@@ -163,7 +173,7 @@ export function medalFor(score, parScore, damage, fuelLeft) {
   return 'C';
 }
 
-/** Mail-drop accuracy: where a parcel released now would land, ballistic. */
+/** Drop accuracy: where a water load released now would land, ballistic. */
 export function predictDropLanding(state, groundHeightAt) {
   const fwd = forwardVector(state.yaw, state.pitch);
   let px = state.x, py = state.y - 1, pz = state.z;

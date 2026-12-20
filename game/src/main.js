@@ -1,5 +1,5 @@
-// main.js — DUSTLINE: Canyon Post Pilot. Wires the canyon together: WebGL
-// scene (terrain, river, town, plane, rings, targets), flight physics,
+// main.js — Lagoon Bomber: Reef Fireline. Wires the archipelago together:
+// WebGL scene (islands, sea, town, plane, rings, targets), flight physics,
 // sortie objectives, HUD, screens, procedural audio and input. Offline,
 // no libraries: open game/index.html in a desktop browser and fly.
 
@@ -15,7 +15,7 @@ import {
 } from './physics.js';
 import { SORTIES, buildSortie, currentObjective, checkObjective, objectiveDistance } from './missions.js';
 import {
-  buildTerrainMesh, buildRiverMesh, buildSceneryMesh, buildCloudMesh, buildThermalMesh,
+  buildTerrainMesh, buildSeaMesh, buildSceneryMesh, buildCloudMesh, buildThermalMesh,
 } from './scenery.js';
 import {
   buildAircraftMesh, buildRingMesh, buildTargetMesh, buildSurveyMesh, buildFireMesh, buildParcelMesh,
@@ -40,7 +40,7 @@ const input = new Input(hudCanvas, () => audio.unlock());
 
 // Static scene meshes, built once from the daily seed.
 const terrainMesh = renderer.uploadMesh(buildTerrainMesh());
-const riverMesh = renderer.uploadMesh(buildRiverMesh());
+const seaMesh = renderer.uploadMesh(buildSeaMesh());
 const sceneryMesh = renderer.uploadMesh(buildSceneryMesh(seed));
 const cloudMesh = renderer.uploadMesh(buildCloudMesh(seed));
 
@@ -64,14 +64,14 @@ const game = {
 let shotFrozen = false;
 
 function loadBestScores() {
-  try { return JSON.parse(localStorage.getItem('dustline-best') || '{}'); }
+  try { return JSON.parse(localStorage.getItem('lagoon-bomber-best') || '{}'); }
   catch { return {}; }
 }
 function saveBestScore(sortieId, score, medal) {
   const prev = game.bestScores[sortieId];
   if (!prev || score > prev.score) {
     game.bestScores[sortieId] = { score, medal };
-    try { localStorage.setItem('dustline-best', JSON.stringify(game.bestScores)); } catch { /* private mode */ }
+    try { localStorage.setItem('lagoon-bomber-best', JSON.stringify(game.bestScores)); } catch { /* private mode */ }
   }
 }
 
@@ -107,9 +107,9 @@ function finishSortie() {
 function handleActions() {
   for (const action of input.drainActions()) {
     if (game.screen === 'menu') {
-      if (action === '1') startSortie('canyon-post');
-      else if (action === '2') startSortie('river-run');
-      else if (action === '3') startSortie('mesa-survey');
+      if (action === '1') startSortie('reef-fireline');
+      else if (action === '2') startSortie('scoop-drop');
+      else if (action === '3') startSortie('reef-survey');
       else if (action === 'h') { game.helpReturn = 'menu'; game.screen = 'help'; }
       else if (action === 'pointer') {
         const rects = sortieCardRects(hudCanvas.clientWidth, hudCanvas.clientHeight);
@@ -162,7 +162,8 @@ function updateFlying(dt) {
     else if (event === 'greased-landing') say('Greased it on. Roll to a stop to finish.');
     else if (event === 'landing') say('Down. Roll to a stop on the strip.');
     else if (event === 'hard-landing') { say('Hard arrival — the airframe felt that.'); audio.hardLanding(); breakCombo(game.scoreCard); }
-    else if (event === 'crashed') { say('Bent beyond flying. The mail sack survived.'); audio.hardLanding(); }
+    else if (event === 'ditched') { say('Ditched in the lagoon! The crew swims home.'); audio.hardLanding(); }
+    else if (event === 'crashed') { say('Bent beyond flying. The reef keeps the plane.'); audio.hardLanding(); }
   }
   if (game.state.crashed && game.sortie && !game.sortie.done) {
     game.sortie.done = true;
@@ -258,7 +259,7 @@ function render() {
   renderer.beginFrame(w, h);
   const vp = cameraView(w, h);
   renderer.draw(terrainMesh, vp);
-  renderer.draw(riverMesh, vp, identityMatrix(), 0.16);
+  renderer.draw(seaMesh, vp, identityMatrix(), 0.2);
   renderer.draw(sceneryMesh, vp);
   renderer.draw(cloudMesh, vp, identityMatrix(), 0.52);
 
@@ -286,9 +287,8 @@ function render() {
       const gy = terrainHeight(objective.x, objective.z);
       renderer.draw(renderer.uploadMesh(buildSurveyMesh(objective.x, gy, objective.z, objective.radius)), vp, identityMatrix(), 0.3);
     } else if (objective.kind === 'scoop') {
-      // Low gate over the river showing the scoop line.
-      const gate = { x: 0, y: 17, z: objective.z, radius: 15 };
-      gate.x = riverXAt(objective.z);
+      // Low gate over the lagoon showing the scoop line between the buoys.
+      const gate = { x: objective.x, y: 16, z: objective.z, radius: 16 };
       renderer.draw(renderer.uploadMesh(buildRingMesh(gate, 0)), vp, identityMatrix(), 0.5);
     } else if (objective.kind === 'land') {
       const gy = terrainHeight(PLACES.runway.x, PLACES.runway.z);
@@ -299,9 +299,7 @@ function render() {
     renderer.draw(renderer.uploadMesh(buildParcelMesh(p.x, p.y, p.z, p.spin)), vp, identityMatrix(), 0.15);
   }
 
-  const carrying = game.sortie
-    ? (game.sortie.sortieId === 'river-run' ? game.sortie.tankFull : game.sortie.index <= 1)
-    : true;
+  const carrying = game.sortie ? game.sortie.tankFull : true;
   const planeMesh = renderer.uploadMesh(buildAircraftMesh(game.propAngle, carrying));
   if (game.cameraMode !== 'cockpit' || game.screen === 'menu') {
     renderer.draw(planeMesh, vp, planeModelMatrix(), 0.06);
@@ -310,18 +308,13 @@ function render() {
   drawHud();
 }
 
-function riverXAt(z) {
-  // Local import indirection keeps the top import list tidy.
-  return 210 * Math.sin(z / 340) + 70 * Math.sin(z / 131 + 1.7);
-}
-
 function drawHud() {
   const w = hudCanvas.clientWidth, h = hudCanvas.clientHeight;
   const dpr = hudCanvas.width / Math.max(1, w);
   hud.setTransform(dpr, 0, 0, dpr, 0, 0);
   hud.clearRect(0, 0, w, h);
   const weatherLine =
-    `Today's wind: from ${compassPoint(weather.windFromDeg)} ${weather.windFromDeg}° at ${Math.round(weather.windSpeed * 1.944)} kt · thermals over the mesas`;
+    `Today's sea breeze: from ${compassPoint(weather.windFromDeg)} ${weather.windFromDeg}° at ${Math.round(weather.windSpeed * 1.944)} kt · thermals over the peaks`;
   if (game.screen === 'menu') {
     drawMenu(hud, w, h, { bestScores: game.bestScores, weatherLine });
   } else if (game.screen === 'help') {
@@ -363,7 +356,7 @@ if (shotName && applyShotPreset(game, shotName)) {
   shotFrozen = true; // composed moment: render, don't simulate away from it
   game.time = 12.5;
 }
-announce('DUSTLINE — Canyon Post Pilot. Press 1, 2 or 3 to pick a sortie, H for help.');
+announce('Lagoon Bomber — Reef Fireline. Press 1, 2 or 3 to pick a sortie, H for help.');
 
 let lastTimestamp = performance.now();
 function frame(now) {

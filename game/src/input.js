@@ -1,4 +1,4 @@
-// input.js — keyboard + mouse controls for DUSTLINE. Held keys steer,
+// input.js — keyboard + mouse controls for Lagoon Bomber. Held keys steer,
 // one-frame key presses queue as actions for main.js (camera, drop, pause…),
 // mouse drag steers like a stick, and the wheel works the throttle.
 
@@ -85,7 +85,7 @@ export const CONTROL_HELP = [
   ['Shift / Ctrl · wheel', 'Throttle up / down'],
   ['↓ S · ↑ W', 'Pull back to climb · push to descend'],
   ['← → · A D · mouse drag', 'Bank and turn'],
-  ['B', 'Drop the mail sack / water load'],
+  ['B', 'Drop the water load'],
   ['C', 'Camera: chase → cockpit → orbit'],
   ['X', 'Wheel brakes'],
   ['P / Esc', 'Pause'],

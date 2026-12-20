@@ -1,7 +1,7 @@
 // engine.js — a small raw-WebGL1 renderer: one lit shader (sun + hemisphere
 // ambient + distance haze), vertex-coloured triangle meshes built in code,
 // and the 4x4 matrix maths the cameras need. No library, no textures, no
-// network: the whole bright canyon is geometry and colour.
+// network: the whole bright archipelago is geometry and colour.
 
 export function identityMatrix() {
   return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -60,7 +60,7 @@ export function scaleMatrix(x, y, z) {
 
 /**
  * MeshBuilder accumulates coloured triangles in world or model space.
- * quad() and box() cover nearly everything in the canyon; tri() is the
+ * quad() and box() cover nearly everything in the archipelago; tri() is the
  * escape hatch. Normals come from the winding, so light is honest.
  */
 export class MeshBuilder {
@@ -177,7 +177,7 @@ export class Renderer {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     // Bright midday sky; haze colour matches the horizon band of the HUD sky.
-    gl.clearColor(0.42, 0.72, 0.96, 1);
+    gl.clearColor(0.32, 0.66, 0.97, 1);
     gl.uniform3f(this.uniforms.sun, 0.45, 0.82, 0.35);
     gl.uniform3f(this.uniforms.haze, 0.78, 0.88, 0.97);
   }

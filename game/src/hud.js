@@ -1,12 +1,12 @@
 // hud.js — the instrument panel and flight overlay, drawn on a 2D canvas
-// above the WebGL canyon: compass tape with numeric heading, speed and
+// above the WebGL lagoon: compass tape with numeric heading, speed and
 // altitude tapes, artificial horizon, airspeed/altimeter readouts, fuel and
 // throttle bars, a route minimap with the target marker, the objective
 // banner with distance, combo/score, and stall/thermal warnings. Everything
 // is big, high-contrast and readable in a small screenshot.
 
 import { clamp, headingDegrees, compassPoint } from './rng.js';
-import { terrainHeight, PLACES, riverCenterX } from './world.js';
+import { terrainHeight, PLACES, ISLANDS } from './world.js';
 
 const PANEL = 'rgba(12, 34, 44, 0.78)';
 const PANEL_EDGE = 'rgba(255, 214, 110, 0.9)';
@@ -103,7 +103,7 @@ function artificialHorizon(ctx, cx, cy, r, pitch, bank) {
   const pitchPx = pitch * r * 1.5;
   ctx.fillStyle = '#3f9fd8'; // sky half
   ctx.fillRect(-r * 1.6, -r * 1.6 + pitchPx, r * 3.2, r * 1.6);
-  ctx.fillStyle = '#c47a3d'; // ground half
+  ctx.fillStyle = '#2e9e4f'; // island-green ground half
   ctx.fillRect(-r * 1.6, pitchPx, r * 3.2, r * 1.6);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(-r * 1.6, pitchPx - 1.5, r * 3.2, 3);
@@ -140,27 +140,22 @@ function bar(ctx, x, y, w, label, frac, color, valueText) {
 
 function minimap(ctx, x, y, size, state, objective, sortie) {
   panel(ctx, x, y, size, size + 24);
-  text(ctx, 'DUSTLINE ROUTE', x + size / 2, y + 13, 12, TEAL_LIGHT, 'center', 800);
+  text(ctx, 'LAGOON CHART', x + size / 2, y + 13, 12, TEAL_LIGHT, 'center', 800);
   const mapY = y + 24, scale = size / 2700;
   const px = (wx) => x + size / 2 + wx * scale;
   const pz = (wz) => mapY + size / 2 + wz * scale;
   ctx.save();
   ctx.beginPath(); ctx.rect(x + 4, mapY + 2, size - 8, size - 6); ctx.clip();
-  ctx.fillStyle = '#e8b877'; // desert
+  ctx.fillStyle = '#12a8c4'; // turquoise sea
   ctx.fillRect(x, mapY, size, size);
-  // River.
-  ctx.strokeStyle = '#12b5c4';
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  for (let z = -1300; z <= 1300; z += 60) {
-    const X = px(riverCenterX(z)), Y = pz(z);
-    if (z === -1300) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
-  }
-  ctx.stroke();
-  // Mesas.
-  ctx.fillStyle = '#c96a38';
-  for (const [mx, mz, mr] of [[-520, -430, 300], [560, -560, 340], [-640, 380, 360], [620, 470, 320]]) {
-    ctx.beginPath(); ctx.arc(px(mx), pz(mz), mr * scale, 0, Math.PI * 2); ctx.fill();
+  // Reef shallows glow around each island, then the green island itself.
+  for (const isl of ISLANDS) {
+    ctx.fillStyle = 'rgba(120, 235, 220, 0.75)';
+    ctx.beginPath(); ctx.arc(px(isl.x), pz(isl.z), isl.r * 0.92 * scale, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = isl.volcano ? '#7a5a48' : '#2e9e4f';
+    ctx.beginPath(); ctx.arc(px(isl.x), pz(isl.z), isl.r * 0.72 * scale, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = isl.volcano ? '#e05a1e' : '#57c46a';
+    ctx.beginPath(); ctx.arc(px(isl.x), pz(isl.z), isl.r * 0.34 * scale, 0, Math.PI * 2); ctx.fill();
   }
   // Route dots for remaining objectives.
   if (sortie) {
@@ -174,7 +169,7 @@ function minimap(ctx, x, y, size, state, objective, sortie) {
   // Home strip.
   ctx.fillStyle = '#26313a';
   ctx.fillRect(px(PLACES.runway.x) - 3, pz(PLACES.runway.z) - 13, 6, 26);
-  text(ctx, 'HOME', px(PLACES.runway.x) + 8, pz(PLACES.runway.z), 10, '#26313a', 'left', 800);
+  text(ctx, 'HOME', px(PLACES.runway.x) + 8, pz(PLACES.runway.z), 10, '#ffffff', 'left', 800);
   // Target marker: pulsing gold star.
   if (objective && objective.x !== undefined) {
     const tx = px(objective.x), ty = pz(objective.z);
@@ -187,7 +182,7 @@ function minimap(ctx, x, y, size, state, objective, sortie) {
   ctx.save();
   ctx.translate(px(state.x), pz(state.z));
   ctx.rotate(-state.yaw);
-  ctx.fillStyle = '#0b5560';
+  ctx.fillStyle = '#e02318';
   ctx.beginPath();
   ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8);
   ctx.closePath(); ctx.fill();

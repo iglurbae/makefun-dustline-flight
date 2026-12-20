@@ -1,4 +1,4 @@
-// DUSTLINE — Canyon Post Pilot: the hand-in program (Node 22, standard
+// Lagoon Bomber: Reef Fireline — the hand-in program (Node 22, standard
 // library only). The game is this repository's game/ folder — static files
 // a desktop browser plays offline, raw WebGL and canvas, no library and no
 // network request. This program copies game/ and screenshots/ beside it to

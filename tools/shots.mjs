@@ -1,7 +1,7 @@
 // shots.mjs — takes the entry screenshots: serves game/ locally, renders
 // each ?shot= preset in headless Chromium at 1280x720, and writes JPEGs to
 // screenshots/. Real renders of the game's own code, nothing composited.
-// Exactly four shots: hero, cockpit, canyon, menu (the kit caps at four).
+// Exactly four shots: hero, cockpit, lagoon, menu (the kit caps at four).
 // Usage: node tools/shots.mjs [chromium-path]
 
 import { createServer } from 'node:http';
@@ -74,7 +74,7 @@ function runChromium(args) {
 }
 
 for (const shot of shots) {
-  const png = join(tmpdir(), `dustline-${shot.name}.png`);
+  const png = join(tmpdir(), `lagoon-bomber-${shot.name}.png`);
   const url = `http://127.0.0.1:${port}/index.html${shot.query}`;
   await runChromium([
     '--headless', '--no-sandbox', '--disable-dev-shm-usage',

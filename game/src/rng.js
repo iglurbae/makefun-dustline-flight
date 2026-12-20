@@ -1,6 +1,6 @@
-// rng.js — deterministic randomness for DUSTLINE: a seeded PRNG, a string
+// rng.js — deterministic randomness for Lagoon Bomber: a seeded PRNG, a string
 // hash for the daily route, and small numeric helpers shared by every module.
-// The same seed always builds the same canyon, weather and mail route, so a
+// The same seed always builds the same islands, weather and sortie route, so a
 // screenshot preset, a test and a player's morning run all agree.
 
 /** mulberry32: tiny fast seeded PRNG returning floats in [0, 1). */
@@ -25,15 +25,15 @@ export function hashString(text) {
   return h >>> 0;
 }
 
-/** Seed for today's route: same canyon post run for everyone, all day. */
+/** Seed for today's route: same fireline sortie for everyone, all day. */
 export function dailySeed(date = new Date()) {
   const key = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-  return hashString(`dustline:${key}`);
+  return hashString(`lagoon-bomber:${key}`);
 }
 
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
-/** Smooth 0→1 ramp between edge0 and edge1 (mesa walls, canyon banks). */
+/** Smooth 0→1 ramp between edge0 and edge1 (island slopes, reef shelves). */
 export function smoothstep(edge0, edge1, x) {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);

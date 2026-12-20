@@ -1,31 +1,32 @@
-// missions.js — the three Dustline sorties and their objective state machine.
-// Each sortie is a chain of jobs a canyon post pilot actually flies: thread a
-// checkpoint ring, drop the mail sack on a ranch target, hold a photo survey,
-// slalom the river gates, scoop water low over the river, and bring her home
-// to the strip. Pure logic over the flight state; main.js renders the result.
+// missions.js — the three Lagoon Bomber sorties and their objective state
+// machine. Each sortie is a chain of jobs a reef fireline pilot actually
+// flies: thread a spotter ring, drop the water load on a burning slope,
+// hold a photo survey, slalom the lagoon gates, scoop the sea low to refill
+// the tank, and bring her home to the Coral Bay strip. Pure logic over the
+// flight state; main.js renders the result.
 
 import { mulberry32, clamp } from './rng.js';
-import { PLACES, MESAS, riverCenterX, terrainHeight } from './world.js';
+import { PLACES, ISLANDS, overWater, terrainHeight } from './world.js';
 import { predictDropLanding } from './physics.js';
 
 export const SORTIES = [
   {
-    id: 'canyon-post',
-    title: 'Canyon Post',
-    blurb: 'Ring, mail drop, photo survey, river slalom, home by supper.',
+    id: 'reef-fireline',
+    title: 'Reef Fireline Rescue',
+    blurb: 'Spotter gate, one big drop on the fire, smoke survey, lagoon slalom home.',
+    parScore: 4400,
+  },
+  {
+    id: 'scoop-drop',
+    title: 'Scoop & Drop Chain',
+    blurb: 'Skim the lagoon to fill the tank, douse a fire, scoop again, drop again.',
     parScore: 4200,
   },
   {
-    id: 'river-run',
-    title: 'River Run',
-    blurb: 'Scoop low over the turquoise, douse the ranch fire, twice.',
+    id: 'reef-survey',
+    title: 'Reef Photo Survey',
+    blurb: 'Three steady photo passes over reef, turtle shore and lighthouse.',
     parScore: 3600,
-  },
-  {
-    id: 'mesa-survey',
-    title: 'Mesa Survey',
-    blurb: 'Two clean photo passes and a ridge run over the caprock.',
-    parScore: 3400,
   },
 ];
 
@@ -36,59 +37,67 @@ export const SORTIES = [
 export function buildSortie(sortieId, seed) {
   const rand = mulberry32(seed ^ (sortieId.length * 2654435761));
   const jitter = (amount) => (rand() * 2 - 1) * amount;
-  const ring = (x, y, z, label, radius = 17) =>
+  const ring = (x, y, z, label, radius = 18) =>
     ({ kind: 'ring', label, x, y, z, radius, basePoints: 600 });
   const objectives = [];
 
-  if (sortieId === 'canyon-post') {
-    objectives.push(ring(riverCenterX(-260) + jitter(30), 86, -260, 'Thread the Copper Bridge ring'));
+  if (sortieId === 'reef-fireline') {
+    objectives.push(ring(170 + jitter(30), 88, -280, 'Spotter gate over the lagoon'));
     objectives.push({
-      kind: 'drop', label: 'Drop the mail sack on Ranch B — press B over the target',
-      x: PLACES.ranch.x, z: PLACES.ranch.z, radius: 42, basePoints: 900,
+      kind: 'drop', label: 'Drop on the Ember Peak fire — B over smoke',
+      x: 430, z: -380, radius: 48, basePoints: 950, needsWater: true,
     });
     objectives.push({
-      kind: 'photo', label: 'Photo survey: hold steady over the copper mine',
-      x: PLACES.mine.x, z: PLACES.mine.z, radius: 130, holdSeconds: 4, basePoints: 800,
+      kind: 'photo', label: 'Smoke survey: hold steady over Ember Peak',
+      x: PLACES.volcano.x, z: PLACES.volcano.z, radius: 150, holdSeconds: 4, basePoints: 800,
     });
-    for (let i = 0; i < 3; i++) {
-      const z = -40 + i * 230;
-      objectives.push(ring(riverCenterX(z) + jitter(36), 58 + jitter(10), z,
-        `River slalom gate ${i + 1} of 3`, 15));
-    }
-  } else if (sortieId === 'river-run') {
-    objectives.push(ring(riverCenterX(-420) + jitter(24), 70, -420, 'North checkpoint ring'));
-    for (let round = 0; round < 2; round++) {
+    const gates = [[-40, -90], [-280, 170], [-60, 520]];
+    gates.forEach(([gx, gz], i) => {
+      objectives.push(ring(gx + jitter(36), 62 + jitter(10), gz,
+        `Lagoon slalom gate ${i + 1} of 3`, 16));
+    });
+  } else if (sortieId === 'scoop-drop') {
+    objectives.push(ring(120 + jitter(28), 78, -260, 'North checkpoint ring over the lagoon'));
+    const rounds = [
+      { scoop: [-40, 40], fire: PLACES.village, label: 'Douse the Turtle village fire — B to drop' },
+      { scoop: [-320, 140], fire: PLACES.depot, label: 'Douse the lagoon depot fire — B to drop' },
+    ];
+    rounds.forEach((round, i) => {
       objectives.push({
-        kind: 'scoop', label: `Scoop run ${round + 1}: skim the river below 22 m to fill the tank`,
-        z: 60 + round * 320, radius: 60, basePoints: 500,
+        kind: 'scoop', x: round.scoop[0], z: round.scoop[1],
+        label: `Scoop run ${i + 1}: skim the lagoon below 24 m to fill the tank`,
+        radius: 90, basePoints: 550,
       });
       objectives.push({
-        kind: 'drop', label: round === 0
-          ? 'Douse the ranch fire — press B over the smoke'
-          : 'Douse the depot fire — press B over the smoke',
-        x: round === 0 ? PLACES.ranch.x : PLACES.depot.x,
-        z: round === 0 ? PLACES.ranch.z : PLACES.depot.z,
-        radius: 46, basePoints: 900, needsWater: true,
+        kind: 'drop', label: round.label,
+        x: round.fire.x, z: round.fire.z, radius: 48, basePoints: 950, needsWater: true,
       });
-    }
+    });
+    objectives.push(ring(300 + jitter(30), 70, 560, 'Homeward ring over Sandbar Isle'));
   } else {
     objectives.push({
-      kind: 'photo', label: 'Photo survey: Postmark Mesa claim markers',
-      x: MESAS[0].x, z: MESAS[0].z, radius: 150, holdSeconds: 4, basePoints: 800,
+      kind: 'photo', label: 'Photo survey: the coral reef in the shallows',
+      x: PLACES.reef.x, z: PLACES.reef.z, radius: 150, holdSeconds: 4, basePoints: 800,
     });
-    objectives.push(ring(-180 + jitter(30), 150, -640, 'Ridge run ring over Far Ridge', 18));
+    objectives.push(ring(ISLANDS[2].x + jitter(30), 225, ISLANDS[2].z, 'Ridge ring over Ember Peak', 19));
     objectives.push({
-      kind: 'photo', label: 'Photo survey: the fire lookout on Stampede Mesa',
-      x: PLACES.lookout.x, z: PLACES.lookout.z, radius: 150, holdSeconds: 4, basePoints: 800,
+      kind: 'photo', label: 'Photo survey: Turtle village and its shore',
+      x: PLACES.village.x, z: PLACES.village.z, radius: 150, holdSeconds: 4, basePoints: 800,
     });
-    objectives.push(ring(riverCenterX(430) + jitter(30), 64, 430, 'Homeward ring over the falls'));
+    objectives.push({
+      kind: 'photo', label: 'Photo survey: the Gull Rock lighthouse',
+      x: PLACES.lighthouse.x, z: PLACES.lighthouse.z, radius: 150, holdSeconds: 4, basePoints: 800,
+    });
+    objectives.push(ring(-180 + jitter(30), 66, 700, 'Homeward ring over Sandbar Isle'));
   }
 
   objectives.push({
-    kind: 'land', label: 'Land on the strip, roll to a stop',
+    kind: 'land', label: 'Land on the Coral Bay strip, roll to a stop',
     x: PLACES.runway.x, z: PLACES.runway.z, radius: 90, basePoints: 700,
   });
-  return { sortieId, objectives, index: 0, photoProgress: 0, tankFull: sortieId !== 'river-run', done: false };
+  // The fireline sortie launches with a full tank; the chain sortie must
+  // scoop its first load out of the lagoon.
+  return { sortieId, objectives, index: 0, photoProgress: 0, tankFull: sortieId === 'reef-fireline', done: false };
 }
 
 export function currentObjective(sortie) {
@@ -122,16 +131,16 @@ export function checkObjective(sortie, state, dt, action = {}) {
       sortie.photoProgress = Math.max(0, sortie.photoProgress - dt * 0.6);
     }
   } else if (obj.kind === 'scoop') {
-    const overRiver = Math.abs(state.x - riverCenterX(state.z)) < 34;
-    const low = state.y < 24 && state.airborne && state.speed > 26;
-    if (overRiver && low && Math.abs(state.z - obj.z) < 260) {
+    const nearGate = Math.hypot(state.x - obj.x, state.z - obj.z) < 300;
+    const low = state.y < 24 && state.y > 2 && state.airborne && state.speed > 26;
+    if (overWater(state.x, state.z) && low && nearGate) {
       sortie.tankFull = true;
-      result = { quality: clamp(1 - (state.y - 8) / 22, 0.25, 1), label: obj.label, basePoints: obj.basePoints };
+      result = { quality: clamp(1 - (state.y - 6) / 22, 0.25, 1), label: obj.label, basePoints: obj.basePoints };
     }
   } else if (obj.kind === 'drop') {
     if (action.dropPressed) {
       if (obj.needsWater && !sortie.tankFull) {
-        result = { quality: 0, label: 'Tank was empty — scoop the river first', basePoints: 0, failed: true };
+        result = { quality: 0, label: 'Tank was empty — scoop the lagoon first', basePoints: 0, failed: true };
       } else {
         const landing = predictDropLanding(state, terrainHeight);
         const miss = Math.hypot(landing.x - obj.x, landing.z - obj.z);
