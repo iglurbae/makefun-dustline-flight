@@ -102,13 +102,63 @@ export function terrainColor(x, z, h, slope) {
   return [clamp(r * jitter, 0, 1), clamp(g * jitter, 0, 1), clamp(b * jitter, 0, 1)];
 }
 
-/** Daily weather: sea-breeze direction/strength and gust phase. */
+/**
+ * Daily weather: sea-breeze direction/strength, gust phase, and one moving
+ * storm front — a rain cell ~640 m across that drifts across the archipelago
+ * at 7-11 m/s, wraps around the far edge, and brings its own gust wind,
+ * turbulence, rain drag and dead thermals with it. Same front for everyone
+ * today; tomorrow it starts somewhere else.
+ */
 export function dailyWeather(seed) {
   const rand = mulberry32(seed ^ 0x9e3779b9);
+  const frontAngle = rand() * Math.PI * 2;
+  const frontSpeed = 7 + rand() * 4;
   return {
     windFromDeg: Math.floor(rand() * 360),
     windSpeed: 2 + rand() * 6, // m/s, felt as drift + landing crosswind
     gustPhase: rand() * Math.PI * 2,
+    front: {
+      startX: (rand() * 2 - 1) * 900,
+      startZ: (rand() * 2 - 1) * 900,
+      vx: Math.cos(frontAngle) * frontSpeed,
+      vz: Math.sin(frontAngle) * frontSpeed,
+      radius: 320,
+      intensity: 0.65 + rand() * 0.35, // 0.65..1 squall strength
+    },
+  };
+}
+
+/** Where the storm cell's centre is at time t (wraps at the world edge). */
+export function frontCentreAt(weather, timeSeconds) {
+  const f = weather.front;
+  if (!f) return null;
+  const wrap = (v) => ((v + 1300) % 2600 + 2600) % 2600 - 1300;
+  return { x: wrap(f.startX + f.vx * timeSeconds), z: wrap(f.startZ + f.vz * timeSeconds), radius: f.radius };
+}
+
+/**
+ * Local weather at a point: how deep inside the storm front you are
+ * (0 = clear midday, 1 = cell core), the extra gust wind it adds, the
+ * turbulence amplitude, rain strength and visibility factor. Pure and
+ * deterministic, so tests can park a plane in the cell and measure it.
+ */
+export function weatherAt(weather, x, z, timeSeconds) {
+  const centre = frontCentreAt(weather, timeSeconds);
+  if (!centre) return { storm: 0, gustX: 0, gustZ: 0, turbulence: 0, rain: 0, visibility: 1, centre: null };
+  const d = Math.hypot(x - centre.x, z - centre.z);
+  const depth = clamp(1 - d / centre.radius, 0, 1);
+  const storm = depth * depth * (3 - 2 * depth) * weather.front.intensity; // smoothstep falloff
+  // Squall outflow blows away from the cell centre, veering with time.
+  const ang = Math.atan2(z - centre.z, x - centre.x) + 0.5 * Math.sin(timeSeconds * 0.23 + weather.gustPhase);
+  const gustSpeed = storm * 13; // up to +13 m/s on top of the sea breeze
+  return {
+    storm,
+    gustX: Math.cos(ang) * gustSpeed,
+    gustZ: Math.sin(ang) * gustSpeed,
+    turbulence: storm, // 0..1, physics turns this into stick shake
+    rain: clamp(storm * 1.25, 0, 1),
+    visibility: 1 - storm * 0.62,
+    centre,
   };
 }
 export function windVector(weather, timeSeconds) {

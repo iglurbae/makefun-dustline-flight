@@ -7,11 +7,14 @@ import assert from 'node:assert/strict';
 
 import { mulberry32, hashString, dailySeed, headingDegrees, compassPoint } from '../game/src/rng.js';
 import {
-  terrainHeight, overWater, thermalLiftAt, dailyWeather, PLACES, ISLANDS, WATER_LEVEL,
+  terrainHeight, overWater, thermalLiftAt, dailyWeather, weatherAt, frontCentreAt,
+  PLACES, ISLANDS, WATER_LEVEL,
 } from '../game/src/world.js';
 import {
   createFlightState, stepFlight, isParkedAtStrip, createScoreCard, awardHit,
   medalFor, predictDropLanding, PLANE,
+  applyComponentDamage, componentEffects, repairComponent, worstComponent,
+  LOADOUTS, COMPONENTS,
 } from '../game/src/physics.js';
 import { SORTIES, buildSortie, currentObjective, checkObjective } from '../game/src/missions.js';
 
@@ -203,6 +206,137 @@ test('scoop chain refuses an empty-tank drop, scoop refills', () => {
   const dropResult = checkObjective(sortie, s, 1 / 60, { dropPressed: true });
   assert.ok(dropResult.quality > 0.3);
   assert.equal(sortie.tankFull, false, 'tank emptied by the drop');
+});
+
+test('storm front drifts, rains on its core and spares the clear side', () => {
+  const w = dailyWeather(7);
+  assert.deepEqual(dailyWeather(7), w, 'same front all day');
+  const c0 = frontCentreAt(w, 0);
+  const c1 = frontCentreAt(w, 120);
+  assert.ok(Math.hypot(c1.x - c0.x, c1.z - c0.z) > 300, 'cell actually moves');
+  const core = weatherAt(w, c0.x, c0.z, 0);
+  assert.ok(core.storm > 0.6 && core.rain > 0.7, `core storm ${core.storm}`);
+  assert.ok(core.visibility < 0.65);
+  const clear = weatherAt(w, c0.x + 900, c0.z + 900, 0);
+  assert.equal(clear.storm, 0);
+  assert.equal(clear.rain, 0);
+});
+
+test('flying through the cell shakes her and kills the thermals', () => {
+  const w = dailyWeather(7);
+  const c = frontCentreAt(w, 30);
+  const s = createFlightState();
+  Object.assign(s, { x: c.x, y: 200, z: c.z, speed: 48, throttle: 0.85, airborne: true });
+  let sawStorm = false;
+  for (let i = 0; i < 120; i++) {
+    stepFlight(s, noInput, w, 1 / 60, 30 + i / 60);
+    if (s.storm > 0.35) sawStorm = true;
+  }
+  assert.ok(sawStorm, 'storm registered in flight state');
+  assert.ok(s.rain > 0.3, 'rain registered');
+});
+
+test('component damage changes handling in the right directions', () => {
+  const s = createFlightState();
+  assert.equal(s.damage, 0);
+  applyComponentDamage(s, 'leftWing', 70);
+  const fx = componentEffects(s);
+  assert.ok(fx.rollBias > 0.2, `rolls toward hurt left wing: ${fx.rollBias}`);
+  assert.ok(fx.rollAuthorityLeft < fx.rollAuthorityRight);
+  assert.ok(fx.stallSpeed > PLANE.stallSpeed + 2, `stall ${fx.stallSpeed}`);
+  assert.ok(s.damage > 30, `headline damage ${s.damage}`);
+  applyComponentDamage(s, 'engine', 60);
+  applyComponentDamage(s, 'tank', 80);
+  applyComponentDamage(s, 'radio', 50);
+  const fx2 = componentEffects(s);
+  assert.ok(fx2.maxSpeedFactor < 0.8 && fx2.fuelBurnFactor > 1.4);
+  assert.ok(fx2.fuelLeakPerSecond > 0.25, `leak ${fx2.fuelLeakPerSecond}`);
+  assert.ok(fx2.dropRadiusFactor < 0.7);
+  assert.ok(fx2.radioErrorM > 200);
+  // In the air, the bent wing really does bank her with no stick input.
+  Object.assign(s, { x: 0, y: 240, z: 0, speed: 46, throttle: 0.8, airborne: true, bank: 0 });
+  for (let i = 0; i < 180; i++) stepFlight(s, noInput, calm, 1 / 60, i / 60);
+  assert.ok(Math.abs(s.bank) > 0.12, `uncommanded bank ${s.bank}`);
+});
+
+test('hard landing writes damage into specific systems; repair trades spares', () => {
+  const s = createFlightState();
+  Object.assign(s, {
+    x: PLACES.runway.x, z: PLACES.runway.z, speed: 30, throttle: 0.25,
+    y: terrainHeight(PLACES.runway.x, PLACES.runway.z) + 12, pitch: -0.22, bank: 0.62, airborne: true,
+  });
+  for (let i = 0; i < 300 && s.airborne && !s.crashed; i++) {
+    stepFlight(s, { ...noInput, pitchInput: -0.35, bankInput: 0.7 }, calm, 1 / 60, i / 60);
+  }
+  assert.equal(s.crashed, false, 'bent, not wrecked');
+  assert.ok(s.damage > 0, `damage ${s.damage}`);
+  const hurt = COMPONENTS.filter((c) => s.components[c] < 100);
+  assert.ok(hurt.length >= 2, `systems hurt: ${hurt.join(',')}`);
+  // Repair: parked only, one spare, +60 capped at sound.
+  s.airborne = false; s.speed = 0;
+  const worst = worstComponent(s);
+  const before = s.components[worst];
+  const sparesBefore = s.spares;
+  const result = repairComponent(s, worst);
+  assert.ok(result && result.repaired > 0);
+  assert.equal(s.components[worst], Math.min(100, before + 60));
+  assert.equal(s.spares, sparesBefore - 1);
+  s.spares = 0;
+  assert.equal(repairComponent(s, worstComponent(s)), null, 'no spares, no repair');
+});
+
+test('loadouts trade speed, fuel, drop width and photo speed', () => {
+  assert.equal(LOADOUTS.length, 4);
+  const heavy = LOADOUTS.find((l) => l.id === 'heavy-scoop');
+  const survey = LOADOUTS.find((l) => l.id === 'survey');
+  const tanks = LOADOUTS.find((l) => l.id === 'long-range');
+  assert.ok(heavy.dropRadiusFactor > 1.4 && heavy.speedFactor < 0.9);
+  assert.ok(survey.photoHoldFactor < 0.7 && survey.fuelCapacity < 100);
+  assert.equal(createFlightState(tanks).fuel, 140);
+  // Heavy scoop really scores a wider drop than the survey rig.
+  const dropQuality = (loadout) => {
+    const sortie = buildSortie('reef-fireline', 5, loadout);
+    const s = createFlightState(loadout);
+    const ring = currentObjective(sortie);
+    Object.assign(s, { x: ring.x, y: ring.y, z: ring.z, speed: 45, airborne: true });
+    checkObjective(sortie, s, 1 / 60);
+    const drop = currentObjective(sortie);
+    Object.assign(s, { x: drop.x + 30, y: terrainHeight(drop.x, drop.z) + 60, z: drop.z + 40, speed: 26, yaw: 0 });
+    return checkObjective(sortie, s, 1 / 60, { dropPressed: true }).quality;
+  };
+  assert.ok(dropQuality(heavy) > dropQuality(survey), 'wider scoop, better score');
+});
+
+test('five sorties, rescue winch and supply delivery complete', () => {
+  assert.equal(SORTIES.length, 5);
+  const patrol = buildSortie('storm-patrol', 9);
+  assert.deepEqual(patrol.objectives.map((o) => o.kind),
+    ['ring', 'ring', 'rescue', 'photo', 'ring', 'land']);
+  const supply = buildSortie('harbour-supply', 9);
+  assert.deepEqual(supply.objectives.map((o) => o.kind),
+    ['ring', 'delivery', 'rescue', 'delivery', 'ring', 'land']);
+
+  // Winch: too fast earns nothing, low-and-slow hold completes.
+  const s = createFlightState();
+  patrol.index = 2;
+  const rescue = currentObjective(patrol);
+  Object.assign(s, { x: rescue.x, y: 40, z: rescue.z, speed: 55, bank: 0, airborne: true, stalled: false });
+  for (let i = 0; i < 60 * 4; i++) checkObjective(patrol, s, 1 / 60);
+  assert.equal(currentObjective(patrol).kind, 'rescue', 'too fast: no winch');
+  s.speed = 30;
+  let result = null;
+  for (let i = 0; i < 60 * 5 && !result; i++) result = checkObjective(patrol, s, 1 / 60);
+  assert.ok(result && result.quality > 0.5, 'winch rescue completed');
+
+  // Delivery drop needs no scoop and scores on accuracy.
+  supply.index = 1;
+  const delivery = currentObjective(supply);
+  Object.assign(s, {
+    x: delivery.x, y: terrainHeight(delivery.x, delivery.z) + 50,
+    z: delivery.z + 30, speed: 26, yaw: 0, airborne: true,
+  });
+  const dropResult = checkObjective(supply, s, 1 / 60, { dropPressed: true });
+  assert.ok(dropResult.quality > 0.3, `delivery quality ${dropResult.quality}`);
 });
 
 test('touching the sea ditches the bomber', () => {

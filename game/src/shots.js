@@ -37,9 +37,13 @@ export function applyShotPreset(game, name) {
     s.yaw = Math.atan2(-(obj.x - s.x), -(obj.z - s.z));
     s.pitch = 0.02; s.bank = -0.18; s.speed = 48; s.throttle = 0.84;
     s.fuel = 88; s.airborne = true;
+    // A working bomber, not a showroom one: bent left wing, tired engine,
+    // weak radio — the SYSTEMS panel tells the story at a glance.
+    s.components = { leftWing: 68, rightWing: 100, engine: 82, tank: 100, radio: 74 };
+    s.damage = 26; s.spares = 2;
     game.cameraMode = 'chase';
     game.scoreCard.points = 1250; game.scoreCard.combo = 2; game.scoreCard.bestCombo = 2;
-    game.message = 'Spotter gate — thread it dead centre to chain the combo!';
+    game.message = 'Bent left wing, storm cell on the chart — thread the gate, repair at home (R)!';
     game.messageTimer = 9;
     return true;
   }
@@ -71,9 +75,14 @@ export function applyShotPreset(game, name) {
     s.yaw = Math.atan2(-(obj.x - s.x), -(obj.z - s.z));
     s.pitch = -0.05; s.bank = 0.4; s.speed = 50; s.throttle = 0.88;
     s.fuel = 66; s.airborne = true;
+    // Skirting the storm cell's edge: light rain streaks, cell on the chart,
+    // tank weeping a little after a hard scoop.
+    s.storm = 0.42; s.rain = 0.4;
+    s.components = { leftWing: 100, rightWing: 88, engine: 100, tank: 76, radio: 100 };
+    s.damage = 13; s.spares = 3;
     game.cameraMode = 'chase';
     game.scoreCard.points = 2140; game.scoreCard.combo = 3; game.scoreCard.bestCombo = 3;
-    game.message = 'Tank full off the lagoon — line up the village fire, B to drop!';
+    game.message = 'Tank full, storm cell astern — line up the village fire, B to drop!';
     game.messageTimer = 9;
     return true;
   }

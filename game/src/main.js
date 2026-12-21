@@ -8,10 +8,11 @@ import {
   translationMatrix, rotationXMatrix, rotationYMatrix, rotationZMatrix, scaleMatrix,
 } from './engine.js';
 import { dailySeed, clamp, headingDegrees, compassPoint } from './rng.js';
-import { terrainHeight, dailyWeather, PLACES } from './world.js';
+import { terrainHeight, dailyWeather, frontCentreAt, PLACES } from './world.js';
 import {
   createFlightState, stepFlight, isParkedAtStrip, createScoreCard,
   awardHit, breakCombo, medalFor, forwardVector,
+  LOADOUTS, repairComponent, worstComponent, COMPONENT_LABELS, REPAIR_SCORE_COST,
 } from './physics.js';
 import { SORTIES, buildSortie, currentObjective, checkObjective, objectiveDistance } from './missions.js';
 import {
@@ -59,6 +60,8 @@ const game = {
   parcels: [],
   bestScores: loadBestScores(),
   medal: 'C',
+  loadoutIndex: 0,
+  wasInStorm: false,
   startSortie,
 };
 let shotFrozen = false;
@@ -76,8 +79,10 @@ function saveBestScore(sortieId, score, medal) {
 }
 
 function startSortie(sortieId, opts = {}) {
-  game.sortie = buildSortie(sortieId, seed);
-  game.state = createFlightState();
+  const loadout = LOADOUTS[game.loadoutIndex];
+  game.sortie = buildSortie(sortieId, seed, loadout);
+  game.state = createFlightState(loadout);
+  game.wasInStorm = false;
   game.scoreCard = createScoreCard();
   game.parcels = [];
   game.cameraMode = 'chase';
@@ -107,9 +112,12 @@ function finishSortie() {
 function handleActions() {
   for (const action of input.drainActions()) {
     if (game.screen === 'menu') {
-      if (action === '1') startSortie('reef-fireline');
-      else if (action === '2') startSortie('scoop-drop');
-      else if (action === '3') startSortie('reef-survey');
+      if (['1', '2', '3', '4', '5'].includes(action)) startSortie(SORTIES[Number(action) - 1].id);
+      else if (action === 'f') {
+        game.loadoutIndex = (game.loadoutIndex + 1) % LOADOUTS.length;
+        const loadout = LOADOUTS[game.loadoutIndex];
+        announce(`Loadout: ${loadout.name}. ${loadout.blurb}`);
+      }
       else if (action === 'h') { game.helpReturn = 'menu'; game.screen = 'help'; }
       else if (action === 'pointer') {
         const rects = sortieCardRects(hudCanvas.clientWidth, hudCanvas.clientHeight);
@@ -123,6 +131,7 @@ function handleActions() {
         game.cameraMode = game.cameraMode === 'chase' ? 'cockpit'
           : game.cameraMode === 'cockpit' ? 'orbit' : 'chase';
       } else if (action === 'b') dropLoad();
+      else if (action === 'r') repairWorst();
       else if (action === 'p' || action === 'escape') game.screen = 'paused';
       else if (action === 'h') { game.helpReturn = 'flying'; game.screen = 'help'; }
       else if (action === 'm') say(audio.toggleMute() ? 'Sound off.' : 'Sound on.');
@@ -153,6 +162,22 @@ function dropLoad() {
   });
 }
 
+/** R on the strip: spend a spare part + score to patch the worst system. */
+function repairWorst() {
+  const s = game.state;
+  if (s.airborne) { say('Repairs happen on the strip — land first.'); return; }
+  if (!isParkedAtStrip(s)) { say('Roll onto the Coral Bay strip to repair.'); return; }
+  const worst = worstComponent(s);
+  if (s.components[worst] >= 100) { say('All five systems sound. No repair needed.'); return; }
+  if (s.spares <= 0) { say('No spare parts left — fly her as she is.'); return; }
+  const result = repairComponent(s, worst);
+  if (result) {
+    game.scoreCard.points = Math.max(0, game.scoreCard.points - REPAIR_SCORE_COST);
+    say(`${COMPONENT_LABELS[worst]} patched +${result.repaired} (−${REPAIR_SCORE_COST} pts, ${result.sparesLeft} spares left).`);
+    announce(`Repaired ${COMPONENT_LABELS[worst]} to ${Math.round(s.components[worst])}.`);
+  }
+}
+
 function updateFlying(dt) {
   const controls = input.readControls(dt);
   const events = stepFlight(game.state, controls, weather, dt, game.time);
@@ -164,7 +189,15 @@ function updateFlying(dt) {
     else if (event === 'hard-landing') { say('Hard arrival — the airframe felt that.'); audio.hardLanding(); breakCombo(game.scoreCard); }
     else if (event === 'ditched') { say('Ditched in the lagoon! The crew swims home.'); audio.hardLanding(); }
     else if (event === 'crashed') { say('Bent beyond flying. The reef keeps the plane.'); audio.hardLanding(); }
+    else if (event.startsWith('component:')) {
+      const name = event.slice('component:'.length);
+      say(`${COMPONENT_LABELS[name]} hurt (${Math.round(game.state.components[name])}) — she will fly like it. R repairs on the strip.`);
+    }
   }
+  const inStorm = game.state.storm > 0.35;
+  if (inStorm && !game.wasInStorm) say('Into the storm cell — turbulence, rain drag, thermals dead.');
+  else if (!inStorm && game.wasInStorm) say('Out of the cell. Clear midday again.');
+  game.wasInStorm = inStorm;
   if (game.state.crashed && game.sortie && !game.sortie.done) {
     game.sortie.done = true;
     setTimeout(finishSortie, 900);
@@ -277,12 +310,17 @@ function render() {
         multiplyMatrix(scaleMatrix(pulse, pulse, pulse),
           translationMatrix(-objective.x, -objective.y, -objective.z)));
       renderer.draw(renderer.uploadMesh(buildRingMesh(objective, yawToFace)), vp, model, 0.5);
-    } else if (objective.kind === 'drop') {
+    } else if (objective.kind === 'drop' || objective.kind === 'delivery') {
       const gy = terrainHeight(objective.x, objective.z);
       renderer.draw(renderer.uploadMesh(buildTargetMesh(objective.x, gy, objective.z, objective.radius * 0.62)), vp, identityMatrix(), 0.3);
       if (objective.needsWater) {
         renderer.draw(renderer.uploadMesh(buildFireMesh(objective.x, gy, objective.z, game.time)), vp, identityMatrix(), 0.45);
       }
+    } else if (objective.kind === 'rescue') {
+      // Winch circle on the sea + a low ring showing the height cap.
+      renderer.draw(renderer.uploadMesh(buildSurveyMesh(objective.x, 0, objective.z, objective.radius)), vp, identityMatrix(), 0.3);
+      const gate = { x: objective.x, y: objective.maxAlt - 12, z: objective.z, radius: 20 };
+      renderer.draw(renderer.uploadMesh(buildRingMesh(gate, 0)), vp, identityMatrix(), 0.5);
     } else if (objective.kind === 'photo') {
       const gy = terrainHeight(objective.x, objective.z);
       renderer.draw(renderer.uploadMesh(buildSurveyMesh(objective.x, gy, objective.z, objective.radius)), vp, identityMatrix(), 0.3);
@@ -313,10 +351,14 @@ function drawHud() {
   const dpr = hudCanvas.width / Math.max(1, w);
   hud.setTransform(dpr, 0, 0, dpr, 0, 0);
   hud.clearRect(0, 0, w, h);
+  const front = frontCentreAt(weather, game.time);
   const weatherLine =
-    `Today's sea breeze: from ${compassPoint(weather.windFromDeg)} ${weather.windFromDeg}° at ${Math.round(weather.windSpeed * 1.944)} kt · thermals over the peaks`;
+    `Sea breeze from ${compassPoint(weather.windFromDeg)} ${weather.windFromDeg}° at ${Math.round(weather.windSpeed * 1.944)} kt`
+    + ` · storm cell drifting ${front ? `near (${Math.round(front.x)}, ${Math.round(front.z)})` : ''} · thermals over the peaks`;
+  const loadout = LOADOUTS[game.loadoutIndex];
+  const loadoutLine = `Loadout [F]: ${loadout.name} — ${loadout.blurb}`;
   if (game.screen === 'menu') {
-    drawMenu(hud, w, h, { bestScores: game.bestScores, weatherLine });
+    drawMenu(hud, w, h, { bestScores: game.bestScores, weatherLine, loadoutLine });
   } else if (game.screen === 'help') {
     if (game.helpReturn === 'flying') drawFlightHudLayer(w, h);
     drawHelp(hud, w, h);
@@ -325,6 +367,7 @@ function drawHud() {
       crashed: game.state.crashed, medal: game.medal, score: game.scoreCard.points,
       bestCombo: game.scoreCard.bestCombo, hits: game.scoreCard.hits,
       fuel: game.state.fuel, damage: game.state.damage,
+      components: game.state.components,
     });
   } else {
     drawFlightHudLayer(w, h);
@@ -346,6 +389,9 @@ function drawFlightHudLayer(w, h) {
     cameraName: game.cameraMode,
     muted: audio.muted,
     photoProgress: game.sortie?.photoProgress ?? 0,
+    rescueProgress: game.sortie?.rescueProgress ?? 0,
+    stormCentre: frontCentreAt(weather, game.time),
+    time: game.time,
   });
 }
 

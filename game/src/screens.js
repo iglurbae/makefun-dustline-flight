@@ -12,10 +12,10 @@ const AQUA = '#5fe8e0';
 
 /** Sortie card hit-boxes, shared by drawing and pointer picking. */
 export function sortieCardRects(w, h) {
-  const cardW = Math.min(330, w * 0.29), cardH = 168;
-  const totalW = cardW * 3 + 36;
+  const cardW = Math.min(232, (w - 110) / SORTIES.length), cardH = 168;
+  const totalW = cardW * SORTIES.length + 14 * (SORTIES.length - 1);
   const x0 = (w - totalW) / 2, y = h * 0.56;
-  return SORTIES.map((_, i) => ({ x: x0 + i * (cardW + 18), y, w: cardW, h: cardH }));
+  return SORTIES.map((_, i) => ({ x: x0 + i * (cardW + 14), y, w: cardW, h: cardH }));
 }
 
 export function drawMenu(ctx, w, h, view) {
@@ -23,7 +23,7 @@ export function drawMenu(ctx, w, h, view) {
   panel(ctx, w / 2 - 460, 30, 920, 166, 18);
   text(ctx, 'LAGOON BOMBER', w / 2, 86, 72, GOLD, 'center', 900);
   text(ctx, '— REEF FIRELINE —', w / 2, 134, 26, AQUA, 'center', 800);
-  text(ctx, '7 islands · 3 sorties · scoop & drop chains · thermals · combo medals',
+  text(ctx, '7 islands · 5 sorties · 5 damageable systems · storm front · 4 loadouts · combo medals',
     w / 2, 168, 19, '#ffffff', 'center', 700);
 
   // Tutorial strip: three steps, readable at a glance.
@@ -44,25 +44,33 @@ export function drawMenu(ctx, w, h, view) {
 
   // Sortie cards.
   const rects = sortieCardRects(w, h);
+  const cardColors = ['#c22a1c', '#0e7c9c', '#1d8a4c', '#3d4a7a', '#8a5a1e'];
   SORTIES.forEach((sortie, i) => {
     const r = rects[i];
     panel(ctx, r.x, r.y, r.w, r.h, 14);
-    ctx.fillStyle = i === 0 ? '#c22a1c' : i === 1 ? '#0e7c9c' : '#1d8a4c';
+    ctx.fillStyle = cardColors[i % cardColors.length];
     ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, 46, 14); ctx.fill();
     ctx.fillRect(r.x, r.y + 32, r.w, 14);
-    text(ctx, `${i + 1}`, r.x + 30, r.y + 24, 26, GOLD, 'center', 900);
-    text(ctx, sortie.title.toUpperCase(), r.x + r.w / 2 + 12, r.y + 24, 20, '#ffffff', 'center', 800);
-    wrapText(ctx, sortie.blurb, r.x + r.w / 2, r.y + 78, r.w - 36, 24, 16);
+    text(ctx, `${i + 1}`, r.x + 22, r.y + 24, 24, GOLD, 'center', 900);
+    // Two-line titles fit the narrower five-card row.
+    const words = sortie.title.toUpperCase().split(' ');
+    const mid = Math.ceil(words.length / 2);
+    text(ctx, words.slice(0, mid).join(' '), r.x + r.w / 2 + 10, r.y + 16, 16, '#ffffff', 'center', 800);
+    text(ctx, words.slice(mid).join(' '), r.x + r.w / 2 + 10, r.y + 34, 16, '#ffffff', 'center', 800);
+    wrapText(ctx, sortie.blurb, r.x + r.w / 2, r.y + 72, r.w - 28, 22, 15);
     const best = view.bestScores?.[sortie.id];
     text(ctx, best ? `best ${best.score} · medal ${best.medal}` : `par ${sortie.parScore} pts`,
       r.x + r.w / 2, r.y + r.h - 24, 15, GOLD, 'center', 700);
   });
 
-  panel(ctx, w / 2 - 470, h - 64, 940, 46, 12);
-  text(ctx, 'Press 1 / 2 / 3 or click a card · Shift throttle · ↓ climb · ← → bank · B drop · C camera · H help',
-    w / 2, h - 41, 16, '#ffffff', 'center', 700);
+  panel(ctx, w / 2 - 530, h - 64, 1060, 46, 12);
+  text(ctx, 'Press 1–5 or click a card · F loadout · Shift throttle · ↓ climb · ← → bank · B drop · R repair · C camera · H help',
+    w / 2, h - 41, 15, '#ffffff', 'center', 700);
   if (view.weatherLine) {
     text(ctx, view.weatherLine, w / 2, h * 0.56 - 26, 15, '#ffffff', 'center', 700);
+  }
+  if (view.loadoutLine) {
+    text(ctx, view.loadoutLine, w / 2, h * 0.56 + 186, 16, GOLD, 'center', 800);
   }
 }
 
@@ -84,13 +92,13 @@ export function drawHelp(ctx, w, h) {
   panel(ctx, w / 2 - 340, h / 2 - 270, 680, 540, 16);
   text(ctx, 'HOW TO FLY THE LAGOON BOMBER', w / 2, h / 2 - 228, 28, GOLD, 'center', 900);
   CONTROL_HELP.forEach(([key, action], i) => {
-    const y = h / 2 - 178 + i * 37;
-    text(ctx, key, w / 2 - 300, y, 17, AQUA, 'left', 800);
-    text(ctx, action, w / 2 + 300, y, 17, '#ffffff', 'right', 600);
+    const y = h / 2 - 192 + i * 31;
+    text(ctx, key, w / 2 - 300, y, 16, AQUA, 'left', 800);
+    text(ctx, action, w / 2 + 300, y, 16, '#ffffff', 'right', 600);
   });
-  text(ctx, 'Clean hits chain a combo up to ×2.0. Thermals over the peaks lift',
+  text(ctx, 'Hurt systems fly hurt: a bent wing pulls and stalls early, a holed',
     w / 2, h / 2 + 196, 16, '#ffffff', 'center', 600);
-  text(ctx, 'for free; skim the lagoon to refill; slow flight stalls; mind the breeze.',
+  text(ctx, 'tank leaks. The storm cell kills thermals — watch the chart, mind the breeze.',
     w / 2, h / 2 + 222, 16, '#ffffff', 'center', 600);
   text(ctx, 'H or Esc to close', w / 2, h / 2 + 252, 15, GOLD, 'center', 700);
 }
@@ -122,7 +130,12 @@ export function drawDebrief(ctx, w, h, view) {
     text(ctx, label, w / 2 - 320, y, 15, '#dff5f2', 'left', 600);
     text(ctx, `+${hit.points}`, w / 2 + 320, y, 15, GOLD, 'right', 800);
   });
-  text(ctx, `fuel left ${Math.round(view.fuel)}% · airframe ${Math.round(100 - view.damage)}%`,
-    w / 2, h / 2 + 228, 15, AQUA, 'center', 700);
+  const sys = view.components
+    ? ` · L wing ${Math.round(view.components.leftWing)} R wing ${Math.round(view.components.rightWing)}`
+      + ` engine ${Math.round(view.components.engine)} tank ${Math.round(view.components.tank)}`
+      + ` radio ${Math.round(view.components.radio)}`
+    : '';
+  text(ctx, `fuel left ${Math.round(view.fuel)}% · airframe ${Math.round(100 - view.damage)}%${sys}`,
+    w / 2, h / 2 + 228, 14, AQUA, 'center', 700);
   text(ctx, 'Enter / click — back to the notice board', w / 2, h / 2 + 254, 15, GOLD, 'center', 700);
 }

@@ -7,6 +7,7 @@
 
 import { clamp, headingDegrees, compassPoint } from './rng.js';
 import { terrainHeight, PLACES, ISLANDS } from './world.js';
+import { COMPONENTS, COMPONENT_LABELS, componentEffects } from './physics.js';
 
 const PANEL = 'rgba(12, 34, 44, 0.78)';
 const PANEL_EDGE = 'rgba(255, 214, 110, 0.9)';
@@ -138,7 +139,7 @@ function bar(ctx, x, y, w, label, frac, color, valueText) {
   text(ctx, valueText, x + w, y, 13, INK, 'right', 800);
 }
 
-function minimap(ctx, x, y, size, state, objective, sortie) {
+function minimap(ctx, x, y, size, state, objective, sortie, stormCentre) {
   panel(ctx, x, y, size, size + 24);
   text(ctx, 'LAGOON CHART', x + size / 2, y + 13, 12, TEAL_LIGHT, 'center', 800);
   const mapY = y + 24, scale = size / 2700;
@@ -156,6 +157,15 @@ function minimap(ctx, x, y, size, state, objective, sortie) {
     ctx.beginPath(); ctx.arc(px(isl.x), pz(isl.z), isl.r * 0.72 * scale, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = isl.volcano ? '#e05a1e' : '#57c46a';
     ctx.beginPath(); ctx.arc(px(isl.x), pz(isl.z), isl.r * 0.34 * scale, 0, Math.PI * 2); ctx.fill();
+  }
+  // The storm cell: a bruised disc drifting across the chart.
+  if (stormCentre) {
+    const sx = px(stormCentre.x), sy = pz(stormCentre.z), sr = stormCentre.radius * scale;
+    ctx.fillStyle = 'rgba(52, 64, 92, 0.55)';
+    ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(30, 38, 64, 0.65)';
+    ctx.beginPath(); ctx.arc(sx, sy, sr * 0.55, 0, Math.PI * 2); ctx.fill();
+    text(ctx, 'STORM', sx, sy, 10, '#cfe0ff', 'center', 800);
   }
   // Route dots for remaining objectives.
   if (sortie) {
@@ -193,6 +203,43 @@ function minimap(ctx, x, y, size, state, objective, sortie) {
   text(ctx, 'N ↑', x + size - 22, y + 13, 12, GOLD, 'center', 800);
 }
 
+/** Five component bars: the systems that change how she flies when hurt. */
+function componentPanel(ctx, x, y, state) {
+  panel(ctx, x, y, 196, 114);
+  text(ctx, 'SYSTEMS', x + 12, y + 14, 12, TEAL_LIGHT, 'left', 800);
+  text(ctx, `spares ${state.spares ?? 0} · R repair`, x + 184, y + 14, 11, GOLD, 'right', 700);
+  COMPONENTS.forEach((name, i) => {
+    const health = state.components?.[name] ?? 100;
+    const by = y + 33 + i * 16;
+    text(ctx, COMPONENT_LABELS[name], x + 12, by, 11, INK, 'left', 700);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath(); ctx.roundRect(x + 72, by - 5, 82, 10, 5); ctx.fill();
+    ctx.fillStyle = health > 66 ? '#8fe388' : health > 33 ? '#ffb35c' : '#ff7a5c';
+    ctx.beginPath(); ctx.roundRect(x + 72, by - 5, Math.max(5, 82 * health / 100), 10, 5); ctx.fill();
+    text(ctx, String(Math.round(health)), x + 184, by, 11, INK, 'right', 800);
+  });
+}
+
+/** Rain streaks + grey veil scaled by how deep in the cell you are. */
+function rainOverlay(ctx, w, h, rain, time) {
+  if (rain <= 0.03) return;
+  ctx.fillStyle = `rgba(70, 88, 110, ${(rain * 0.34).toFixed(3)})`;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = `rgba(220, 240, 255, ${(0.25 + rain * 0.5).toFixed(3)})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  const drops = Math.floor(rain * 130);
+  for (let i = 0; i < drops; i++) {
+    // Deterministic pseudo-random streaks, scrolling with time.
+    const seed = i * 2654435761 % 1000 / 1000;
+    const rx = ((seed * w + time * 260) % w);
+    const ry = ((seed * 7919 % h) + time * 900) % h;
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx - 7, ry + 22);
+  }
+  ctx.stroke();
+}
+
 /**
  * Draw the full flight HUD.
  * view: { state, objective, objectiveDist, sortie, score, combo, message,
@@ -204,6 +251,7 @@ export function drawFlightHud(ctx, w, h, view) {
   const altitudeFt = Math.max(0, (s.y - terrainHeight(s.x, s.z))) * 3.281;
   const speedKt = s.speed * 1.944;
 
+  rainOverlay(ctx, w, h, s.rain ?? 0, view.time ?? 0);
   compassTape(ctx, w / 2, 14, heading);
   verticalTape(ctx, 16, h * 0.3, 104, 250, speedKt, 10, 'SPEED', 'kt', 37);
   verticalTape(ctx, w - 120, h * 0.3, 104, 250, altitudeFt, 100, 'ALT AGL', 'ft');
@@ -214,8 +262,8 @@ export function drawFlightHud(ctx, w, h, view) {
   panel(ctx, 16, h - 196, 308, 180);
   artificialHorizon(ctx, 92, h - 106, 62, s.pitch, s.bank);
   text(ctx, 'HORIZON', 92, h - 30, 11, TEAL_LIGHT, 'center', 800);
-  bar(ctx, 172, h - 172, 136, 'FUEL', s.fuel / 100, s.fuel < 20 ? '#ff7a5c' : '#ffd66e',
-    `${Math.round(s.fuel)}%`);
+  bar(ctx, 172, h - 172, 136, 'FUEL', s.fuel / (s.fuelCapacity ?? 100),
+    s.fuel < 20 ? '#ff7a5c' : '#ffd66e', `${Math.round(s.fuel)}%`);
   bar(ctx, 172, h - 128, 136, 'THROTTLE', s.throttle, '#5fe3e0', `${Math.round(s.throttle * 100)}%`);
   bar(ctx, 172, h - 84, 136, 'AIRFRAME', 1 - s.damage / 100, s.damage > 40 ? '#ff7a5c' : '#8fe388',
     s.damage === 0 ? 'SOUND' : `${Math.round(100 - s.damage)}%`);
@@ -223,7 +271,10 @@ export function drawFlightHud(ctx, w, h, view) {
   text(ctx, `V/S ${vs >= 0 ? '+' : ''}${vs} fpm`, 240, h - 34, 14, INK, 'center', 800);
   }
 
-  if (view.cameraName !== 'cockpit') minimap(ctx, w - 212, h - 240, 196, s, view.objective, view.sortie);
+  if (view.cameraName !== 'cockpit') {
+    minimap(ctx, w - 212, h - 240, 196, s, view.objective, view.sortie, view.stormCentre);
+    componentPanel(ctx, 16, 100, s);
+  }
 
   // Objective banner, top-left under the compass.
   if (view.objective) {
@@ -232,9 +283,15 @@ export function drawFlightHud(ctx, w, h, view) {
       32, 34, 13, TEAL_LIGHT, 'left', 800);
     const label = view.objective.label;
     text(ctx, label.length > 46 ? `${label.slice(0, 45)}…` : label, 32, 58, 17, INK, 'left', 800);
-    text(ctx, `${Math.round(view.objectiveDist)} m`, 392, 34, 17, GOLD, 'right', 800);
-    if (view.objective.kind === 'photo') {
-      const frac = clamp(view.photoProgress / view.objective.holdSeconds, 0, 1);
+    // A hurt radio makes the range readout vague: rounded, with a ~.
+    const radioError = componentEffects(s).radioErrorM;
+    const distText = radioError > 60
+      ? `~${Math.round(view.objectiveDist / 100) * 100} m`
+      : `${Math.round(view.objectiveDist)} m`;
+    text(ctx, distText, 392, 34, 17, radioError > 60 ? '#ffb35c' : GOLD, 'right', 800);
+    if (view.objective.kind === 'photo' || view.objective.kind === 'rescue') {
+      const progress = view.objective.kind === 'photo' ? view.photoProgress : (view.rescueProgress ?? 0);
+      const frac = clamp(progress / view.objective.holdSeconds, 0, 1);
       ctx.fillStyle = 'rgba(255,255,255,0.2)';
       ctx.beginPath(); ctx.roundRect(32, 74, 360, 8, 4); ctx.fill();
       ctx.fillStyle = TEAL_LIGHT;
@@ -253,6 +310,9 @@ export function drawFlightHud(ctx, w, h, view) {
   if (s.stalled) {
     panel(ctx, w / 2 - 130, h * 0.24, 260, 44);
     text(ctx, '⚠ STALL — nose down, add power', w / 2, h * 0.24 + 22, 17, '#ff9a7a', 'center', 800);
+  } else if ((s.storm ?? 0) > 0.35) {
+    panel(ctx, w / 2 - 170, h * 0.24, 340, 44);
+    text(ctx, `⛈ STORM CELL — turbulence, rain drag, no thermals`, w / 2, h * 0.24 + 22, 16, '#cfe0ff', 'center', 800);
   } else if (s.thermalLift > 1.2) {
     text(ctx, `▲ THERMAL +${s.thermalLift.toFixed(1)} m/s`, w / 2, h * 0.24 + 22, 18, GOLD, 'center', 800);
   }
